@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Baban Scanner - Entry Kamus</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+
+    <style>
+        :root { --primary: #2e7d32; --secondary: #1565c0; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 20px; background: #f0f2f5; color: #333; }
+        .container { max-width: 500px; margin: auto; background: white; padding: 20px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        h2 { color: var(--primary); margin-bottom: 10px; }
+        video { width: 100%; border-radius: 10px; background: #000; margin-bottom: 10px; transform: scaleX(1); }
+        .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; margin: 5px 0; transition: 0.3s; }
+        .btn-snap { background: var(--primary); color: white; }
+        .btn-save { background: var(--secondary); color: white; }
+        .btn:active { transform: scale(0.98); }
+        .input-group { text-align: left; margin-top: 15px; }
+        label { display: block; font-size: 12px; font-weight: bold; color: #666; margin-bottom: 5px; }
+        input, textarea { width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; }
+        #status { font-size: 14px; font-style: italic; color: #d32f2f; margin: 10px 0; }
+        #canvas-hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>📸 Scan Kamus Baban</h2>
+    <p style="font-size: 13px;">Arahkan kamera ke satu entri kata di buku</p>
+    
+    <video id="video" autoplay playsinline></video>
+    <canvas id="canvas-hidden"></canvas>
+    
+    <button id="btn-snap" class="btn btn-snap">AMBIL FOTO & EKSTRAK</button>
+    <div id="status">Status: Kamera Aktif</div>
+
+    <hr>
+
+    <div class="input-group">
+        <label>KATA BANJAR</label>
+        <input type="text" id="res_kata" placeholder="Hasil scan kata...">
+        
+        <label>ARTI (BAHASA INDONESIA)</label>
+        <textarea id="res_arti" rows="2" placeholder="Hasil scan arti..."></textarea>
+        
+        <label>CONTOH KALIMAT</label>
+        <textarea id="res_contoh" rows="2" placeholder="Hasil scan contoh..."></textarea>
+    </div>
+
+    <button id="btn-upload" class="btn btn-save">SIMPAN KE FIREBASE</button>
+</div>
+
+<script>
+    // 1. KODE FIREBASE ABANG (GANTI DENGAN PUNYA ABANG)
+    const firebaseConfig = {
+        apiKey: "ISI_API_KEY_DISINI",
+        authDomain: "PROJECT_ID.firebaseapp.com",
+        projectId: "PROJECT_ID_ABANG",
+        storageBucket: "PROJECT_ID.appspot.com",
+        messagingSenderId: "SENDER_ID",
+        appId: "APP_ID"
+    };
+    
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+
+    // 2. SETUP KAMERA
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas-hidden');
+    const status = document.getElementById('status');
+
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+        .then(stream => { video.srcObject = stream; })
+        .catch(err => { status.innerText = "Error Kamera: " + err; });
+
+    // 3. AMBIL FOTO & PROSES OCR
+    document.getElementById('btn-snap').addEventListener('click', async () => {
+        status.innerText = "⏳ Sedang membaca teks buku...";
+        const context = canvas.getContext('2d');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        const dataUrl = canvas.toDataURL('image/png');
+
+        try {
+            const result = await Tesseract.recognize(dataUrl, 'ind');
+            const extractedText = result.data.text;
+            console.log("Full Text:", extractedText);
+            
+            parsingTeksKamus(extractedText);
+            status.innerText = "✅ Berhasil! Silakan cek & edit jika ada yang salah.";
+        } catch (e) {
+            status.innerText = "❌ Gagal membaca teks.";
+        }
+    });
+
+    // 4. LOGIKA PEMISAH TEKS (REGEX)
+    function parsingTeksKamus(text) {
+        // Bersihkan teks dari baris kosong
+        let cleanText = text.replace(/\n/g, " ").trim();
+        
+        // Contoh Logika: Guring (v) : tidur. Contoh: ulun guring
+        // Kita cari kata sebelum ":" atau "("
+        let kata = cleanText.split(/[:\()]/)[0].trim();
+        
+        // Cari Arti (teks antara ":" dan ".")
+        let artiMatch = cleanText.match(/:(.*?)\./);
+        let arti = artiMatch ? artiMatch[1].trim() : "";
+
+        // Cari Contoh (teks setelah kata "Contoh")
+        let contohMatch = cleanText.toLowerCase().split("contoh");
+        let contoh = contohMatch.length > 1 ? contohMatch[1].replace(/[:]/, "").trim() : "";
+
+        // Masukkan ke Input Box (Agar Abang bisa koreksi manual)
+        document.getElementById('res_kata').value = kata;
+        document.getElementById('res_arti').value = arti;
+        document.getElementById('res_contoh').value = contoh;
+    }
+
+    // 5. SIMPAN KE FIRESTORE
+    document.getElementById('btn-upload').addEventListener('click', () => {
+        const kata = document.getElementById('res_kata').value;
+        if (!kata) return alert("Kata tidak boleh kosong!");
+
+        status.innerText = "🚀 Mengirim ke Cloud Firestore...";
+        
+        db.collection("kamus").add({
+            kata_banjar: kata,
+            arti: document.getElementById('res_arti').value,
+            contoh: document.getElementById('res_contoh').value,
+            audio_hulu: "", // Nanti diisi otomatis oleh skrip Python Base64
+            audio_kuala: "",
+            created_at: firebase.firestore.FieldValue.serverTimestamp()
+        })
+        .then(() => {
+            alert("Mantap! Data '" + kata + "' sudah masuk database.");
+            status.innerText = "Kamera Siap Lagi.";
+            // Reset input
+            document.getElementById('res_kata').value = "";
+            document.getElementById('res_arti').value = "";
+            document.getElementById('res_contoh').value = "";
+        })
+        .catch(err => {
+            alert("Waduh Gagal: " + err);
+        });
+    });
+</script>
+
+</body>
+</html>
